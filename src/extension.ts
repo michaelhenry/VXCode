@@ -372,7 +372,12 @@ export function activate(context: vscode.ExtensionContext): void {
     return [...core.onlyTestingArgs(resolvedOnly), ...core.skipTestingArgs(core.expandTestPatterns(skip, classes))];
   }
   const simulatorAppRunning = () =>
-    new Promise<boolean>((resolve) => execFile('/usr/bin/pgrep', ['-x', 'Simulator'], (error) => resolve(!error)));
+    Promise.all(
+      ['DeviceHub', 'Simulator'].map(
+        (name) =>
+          new Promise<boolean>((resolve) => execFile('/usr/bin/pgrep', ['-x', name], (error) => resolve(!error))),
+      ),
+    ).then((running) => running.some(Boolean));
   async function selectDerivedData() {
     const current = config().get<string>('derivedDataPath') || '';
     const items = [
@@ -514,7 +519,9 @@ export function activate(context: vscode.ExtensionContext): void {
       await exec('/usr/bin/xcrun', ['simctl', 'bootstatus', device.udid, '-b'], cwd);
     }
     if (!booted || !(await simulatorAppRunning()))
-      await exec('/usr/bin/open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', device.udid], cwd);
+      await exec('/usr/bin/open', ['-a', 'DeviceHub'], cwd)
+        .catch(() => exec('/usr/bin/open', ['-a', 'Simulator', '--args', '-CurrentDeviceUDID', device.udid], cwd))
+        .catch(() => undefined);
     await exec('/usr/bin/xcrun', ['simctl', 'install', device.udid, app.path], cwd);
     const debug = config().get<boolean>('attachDebugger');
     if (debug && !vscode.extensions.getExtension('swiftlang.swift-vscode'))
