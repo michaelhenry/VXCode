@@ -2,7 +2,7 @@
   "name": "vxcode",
   "displayName": "VXCode",
   "description": "Build and run Apple apps directly from VS Code.",
-  "version": "1.0.9",
+  "version": "1.15.0",
   "publisher": "MichaelHenry19",
   "license": "MIT",
   "engines": {
