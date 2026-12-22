@@ -1,12 +1,90 @@
 name: Publish
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 1.1.0
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require main and a plain semver version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "Run releases from main (got $GITHUB_REF_NAME)." >&2
+            exit 1
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version must look like 1.2.3 (got $VERSION)." >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "Tag v$VERSION already exists." >&2
+            exit 1
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci
+      - name: Set version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: npm version "$VERSION" --no-git-tag-version
+      - name: Validate
+        run: |
+          npm run check
+          npm test
+      - name: Write release notes
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          PREVIOUS=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          RANGE=${PREVIOUS:+$PREVIOUS..}HEAD
+          {
+            echo "## v$VERSION - $(date -u +%Y-%m-%d)"
+            echo
+            git log "$RANGE" --no-merges --pretty='- %s'
+          } > release-notes.md
+          node <<'NODE'
+          const fs = require('node:fs');
+          const notes = fs.readFileSync('release-notes.md', 'utf8').trimEnd();
+          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/^# Changelog\s*/, '');
+          fs.writeFileSync('CHANGELOG.md', `# Changelog\n\n${notes}\n\n${changelog.trimStart()}`);
+          NODE
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json CHANGELOG.md
+          git commit -m "chore(release): v$VERSION"
+          git tag "v$VERSION"
+          git push origin HEAD:main
+          git push origin "v$VERSION"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh release create "v$VERSION" --title "v$VERSION" --notes-file release-notes.md --verify-tag
   publish:
+    needs: release
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -18,49 +96,25 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 0
-      - name: Detect version change
-        id: version
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const { execFileSync } = require('node:child_process');
-          const current = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-          const before = process.env.BEFORE_SHA;
-          let changed = true;
-          if (!/^0+$/.test(before)) {
-            const previous = JSON.parse(execFileSync('git', ['show', `${before}:package.json`], { encoding: 'utf8' }));
-            changed = previous.version !== current;
-          }
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
-          console.log(changed ? `Publishing version ${current}` : `Version ${current} unchanged; skipping publication`);
-          NODE
+          ref: v${{ inputs.version }}
       - uses: actions/setup-node@v7
-        if: steps.version.outputs.changed == 'true'
         with:
           node-version: '24'
           package-manager-cache: false
       - name: Install dependencies
-        if: steps.version.outputs.changed == 'true'
         run: npm ci
       - name: Validate and build extension
-        if: steps.version.outputs.changed == 'true'
         run: |
           npm run check
           npm test
           npm run package
       - name: Build Marketplace VSIX
-        if: steps.version.outputs.changed == 'true'
         run: npx --yes @vscode/vsce package --out marketplace.vsix
       - name: Upload VSIX artifact
-        if: steps.version.outputs.changed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: vxcode-vsix
           path: marketplace.vsix
           if-no-files-found: error
       - name: Publish to Visual Studio Marketplace
-        if: steps.version.outputs.changed == 'true'
         run: npx --yes @vscode/vsce publish --oidc --packagePath marketplace.vsix
