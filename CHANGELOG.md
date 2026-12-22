@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.16.0 - 2026-12-22
+
+- chore: update run name
+
 ## v1.15.0 - 2026-12-22
 
 - chore: update publish workflow
