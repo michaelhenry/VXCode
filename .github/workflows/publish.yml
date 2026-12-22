@@ -1,4 +1,5 @@
 name: Publish
+run-name: Publish v${{ inputs.version }}
 on:
   workflow_dispatch:
     inputs:
@@ -45,7 +46,15 @@ jobs:
       - name: Set version
         env:
           VERSION: ${{ inputs.version }}
-        run: npm version "$VERSION" --no-git-tag-version
+        run: |
+          PREVIOUS=$(node -p "require('./package.json').version")
+          npm version "$VERSION" --no-git-tag-version
+          {
+            echo "### Version"
+            echo
+            echo "- Previous: v$PREVIOUS"
+            echo "- Released: v$VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Validate
         run: |
           npm run check
